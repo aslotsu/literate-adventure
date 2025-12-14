@@ -1,0 +1,9 @@
+# Binaries
+notification-worker
+
+# Environment files
+.env
+
+# IDE
+.vscode/
+.idea/
