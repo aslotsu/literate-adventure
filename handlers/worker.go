@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	notifications "github.com/aslotsu/exobook-go-common/notifications"
 	"github.com/aslotsu/notification-worker/models"
 	"github.com/nats-io/nats.go"
 )
@@ -58,7 +59,15 @@ func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 
 	log.Printf("📨 Received event on subject: %s", msg.Subject)
 
-	// Parse event
+	// Canonical events carry a non-zero schema_version. Try that shape first; fall back to
+	// the legacy NotificationEvent shape during migration.
+	var canon notifications.Event
+	if err := json.Unmarshal(msg.Data, &canon); err == nil && canon.IsCanonical() {
+		w.handleCanonicalEvent(startTime, canon)
+		return
+	}
+
+	// Parse event (legacy)
 	var event models.NotificationEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
 		log.Printf("❌ Failed to unmarshal event: %v", err)
@@ -104,6 +113,82 @@ func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 	duration := time.Since(startTime)
 	log.Printf("✅ Processed notification in %v (owner=%s, action=%d, resource=%s)",
 		duration, event.Owner, event.Action, event.ResourceID)
+}
+
+// handleCanonicalEvent materializes a canonical notification event into a stored record.
+// Canonical fields are persisted as-is; legacy mirror fields (action/resource_*) are filled
+// so existing reads and realtime fanout keep working during migration.
+func (w *NotificationWorker) handleCanonicalEvent(startTime time.Time, e notifications.Event) {
+	if e.OwnerID == "" || e.ActorID == "" {
+		log.Printf("❌ Invalid canonical event: owner_id and actor_id are required")
+		return
+	}
+	if e.OwnerID == e.ActorID {
+		log.Printf("⏭️  Skipping self-notification: owner=%s, actor=%s", e.OwnerID, e.ActorID)
+		return
+	}
+
+	createdAt := time.Now()
+	if e.OccurredAt != "" {
+		if t, err := time.Parse(time.RFC3339, e.OccurredAt); err == nil {
+			createdAt = t
+		}
+	}
+
+	notification := models.Notification{
+		// canonical
+		OwnerID:    e.OwnerID,
+		ActorID:    e.ActorID,
+		Type:       e.Type,
+		TargetKind: e.TargetKind,
+		TargetID:   e.TargetID,
+		EntityKind: e.EntityKind,
+		EntityID:   e.EntityID,
+		DedupeKey:  e.DedupeKey,
+		// legacy mirrors (keep reads + fanout working)
+		Owner:        e.OwnerID,
+		UserId:       e.ActorID,
+		UserName:     e.Payload.ActorName,
+		UserPic:      e.Payload.ActorPicture,
+		UserBio:      e.Payload.ActorBio,
+		Excerpt:      e.Payload.Excerpt,
+		Action:       legacyActionForType(e.Type),
+		ResourceType: legacyResourceTypeForKind(e.TargetKind),
+		ResourceId:   e.TargetID,
+		CreatedAt:    createdAt,
+	}
+
+	if err := w.notificationService.CreateNotification(notification); err != nil {
+		log.Printf("❌ Failed to create notification: %v", err)
+		return
+	}
+
+	log.Printf("✅ Processed canonical notification in %v (owner=%s, type=%s, dedupe=%s)",
+		time.Since(startTime), e.OwnerID, e.Type, e.DedupeKey)
+}
+
+// legacyActionForType maps a canonical event type to the legacy integer action code.
+func legacyActionForType(t string) int {
+	switch t {
+	case notifications.SubjectPostLike:
+		return models.ActionLikePost
+	case notifications.SubjectCommentLike:
+		return models.ActionLikeComment
+	case notifications.SubjectReplyPost:
+		return models.ActionReplyPost
+	case notifications.SubjectReplyComment:
+		return models.ActionReplyComment
+	default:
+		return 0
+	}
+}
+
+// legacyResourceTypeForKind maps a canonical target kind to the legacy resource type.
+func legacyResourceTypeForKind(kind string) string {
+	if kind == notifications.KindComment {
+		return models.ResourceTypeComment
+	}
+	return models.ResourceTypePost
 }
 
 // validateEvent validates the notification event

@@ -20,7 +20,14 @@ func main() {
 		log.Fatalf("❌ Failed to load config: %v", err)
 	}
 
-	log.Printf("✅ Configuration loaded (env=%s, region=%s)", cfg.Environment, cfg.AWSRegion)
+	log.Printf(
+		"✅ Configuration loaded (env=%s, region=%s, nats_creds=%t, firebase=%t, pusher=%t)",
+		cfg.Environment,
+		cfg.AWSRegion,
+		cfg.NatsCredsFile != "",
+		cfg.FirebaseCredentialsPath != "",
+		cfg.PusherAppID != "" && cfg.PusherKey != "" && cfg.PusherSecret != "",
+	)
 
 	// Connect to NATS
 	log.Printf("📡 Connecting to NATS at %s...", cfg.NatsURL)
@@ -75,12 +82,14 @@ func main() {
 		cfg.PusherKey,
 		cfg.PusherSecret,
 		cfg.PusherCluster,
+		cfg.FirebaseCredentialsPath,
+		cfg.PostgresDSN,
 	)
 	if err != nil {
 		log.Fatalf("❌ Failed to initialize notification service: %v", err)
 	}
 
-	log.Println("✅ Notification service initialized")
+	log.Println("✅ Notification service initialized (Pusher + FCM ready)")
 
 	// Create and start worker
 	worker := handlers.NewNotificationWorker(nc, notifService)

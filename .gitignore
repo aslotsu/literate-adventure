@@ -3,7 +3,12 @@ notification-worker
 
 # Environment files
 .env
+.env.*
+!.env.example
+*.creds
+*.log
 
 # IDE
 .vscode/
 .idea/
+*firebase-adminsdk*.json
