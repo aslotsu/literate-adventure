@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,26 +11,80 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// resolveFirebaseCredentials writes FIREBASE_CREDENTIALS_CONTENT to a temp file
+// when only the JSON content is provided (e.g. Railway secret) rather than a path.
+func resolveFirebaseCredentials(cfg *config.Config) {
+	if cfg.FirebaseCredentialsPath != "" {
+		return
+	}
+	content := os.Getenv("FIREBASE_CREDENTIALS_CONTENT")
+	if content == "" {
+		return
+	}
+	f, err := os.CreateTemp("", "firebase-creds-*.json")
+	if err != nil {
+		slog.Warn("could not create temp file for Firebase credentials", "error", err)
+		return
+	}
+	if _, err := f.WriteString(content); err != nil {
+		slog.Warn("could not write Firebase credentials to temp file", "error", err)
+		f.Close()
+		return
+	}
+	f.Close()
+	cfg.FirebaseCredentialsPath = f.Name()
+	slog.Info("Firebase credentials written to temp file", "path", f.Name())
+}
+
+// resolveNatsCredentials writes NATS_CREDS_CONTENT to a temp file
+// when only the creds content is provided (e.g. Railway secret) rather than a file path.
+func resolveNatsCredentials(cfg *config.Config) {
+	if cfg.NatsCredsFile != "" {
+		return
+	}
+	content := os.Getenv("NATS_CREDS_CONTENT")
+	if content == "" {
+		return
+	}
+	f, err := os.CreateTemp("", "nats-creds-*.creds")
+	if err != nil {
+		slog.Warn("could not create temp file for NATS credentials", "error", err)
+		return
+	}
+	if _, err := f.WriteString(content); err != nil {
+		slog.Warn("could not write NATS credentials to temp file", "error", err)
+		f.Close()
+		return
+	}
+	f.Close()
+	cfg.NatsCredsFile = f.Name()
+	slog.Info("NATS credentials written to temp file", "path", f.Name())
+}
+
 func main() {
-	log.Println("🚀 Exobook Notification Worker Starting...")
+	slog.Info("Exobook notification worker starting")
 
 	// Load configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		log.Fatalf("❌ Failed to load config: %v", err)
+		slog.Error("failed to load config", "error", err)
+		os.Exit(1)
 	}
 
-	log.Printf(
-		"✅ Configuration loaded (env=%s, region=%s, nats_creds=%t, firebase=%t, pusher=%t)",
-		cfg.Environment,
-		cfg.AWSRegion,
-		cfg.NatsCredsFile != "",
-		cfg.FirebaseCredentialsPath != "",
-		cfg.PusherAppID != "" && cfg.PusherKey != "" && cfg.PusherSecret != "",
+	resolveFirebaseCredentials(cfg)
+	resolveNatsCredentials(cfg)
+
+	slog.Info(
+		"configuration loaded",
+		"environment", cfg.Environment,
+		"region", cfg.AWSRegion,
+		"nats_credentials_configured", cfg.NatsCredsFile != "",
+		"firebase_configured", cfg.FirebaseCredentialsPath != "",
+		"pusher_configured", cfg.PusherAppID != "" && cfg.PusherKey != "" && cfg.PusherSecret != "",
 	)
 
 	// Connect to NATS
-	log.Printf("📡 Connecting to NATS at %s...", cfg.NatsURL)
+	slog.Info("connecting to NATS", "url", cfg.NatsURL)
 
 	var nc *nats.Conn
 	if cfg.NatsCredsFile != "" {
@@ -51,29 +105,30 @@ func main() {
 	}
 
 	if err != nil {
-		log.Fatalf("❌ Failed to connect to NATS: %v", err)
+		slog.Error("failed to connect to NATS", "error", err)
+		os.Exit(1)
 	}
 	defer nc.Close()
 
-	log.Println("✅ Connected to NATS")
+	slog.Info("connected to NATS")
 
 	// Setup connection status callbacks
 	nc.SetDisconnectErrHandler(func(nc *nats.Conn, err error) {
 		if err != nil {
-			log.Printf("⚠️  Disconnected from NATS: %v", err)
+			slog.Warn("disconnected from NATS", "error", err)
 		}
 	})
 
 	nc.SetReconnectHandler(func(nc *nats.Conn) {
-		log.Printf("🔄 Reconnected to NATS at %s", nc.ConnectedUrl())
+		slog.Info("reconnected to NATS", "url", nc.ConnectedUrl())
 	})
 
 	nc.SetClosedHandler(func(nc *nats.Conn) {
-		log.Println("🔌 NATS connection closed")
+		slog.Info("NATS connection closed")
 	})
 
 	// Initialize notification service
-	log.Printf("💾 Initializing DynamoDB notification service (table=%s)...", cfg.NotifTableName)
+	slog.Info("initializing DynamoDB notification service", "table", cfg.NotifTableName)
 
 	notifService, err := handlers.NewNotificationService(
 		cfg.AWSRegion,
@@ -86,27 +141,31 @@ func main() {
 		cfg.PostgresDSN,
 	)
 	if err != nil {
-		log.Fatalf("❌ Failed to initialize notification service: %v", err)
+		slog.Error("failed to initialize notification service", "error", err)
+		os.Exit(1)
 	}
 
-	log.Println("✅ Notification service initialized (Pusher + FCM ready)")
+	slog.Info("notification service initialized")
 
 	// Create and start worker
 	worker := handlers.NewNotificationWorker(nc, notifService)
 
 	if err := worker.Start(); err != nil {
-		log.Fatalf("❌ Failed to start worker: %v", err)
+		slog.Error("failed to start worker", "error", err)
+		os.Exit(1)
 	}
 
-	log.Println("🎉 Notification worker is running!")
-	log.Println("📬 Listening for events on: notifications.>")
-	log.Println("   - notifications.post.like")
-	log.Println("   - notifications.post.unlike")
-	log.Println("   - notifications.comment.like")
-	log.Println("   - notifications.reply.post")
-	log.Println("   - notifications.reply.comment")
-	log.Println()
-	log.Println("Press Ctrl+C to stop...")
+	slog.Info(
+		"notification worker is running",
+		"subscription", "notifications.>",
+		"subjects", []string{
+			"notifications.post.like",
+			"notifications.post.unlike",
+			"notifications.comment.like",
+			"notifications.reply.post",
+			"notifications.reply.comment",
+		},
+	)
 
 	// Wait for interrupt signal
 	sigCh := make(chan os.Signal, 1)
@@ -115,13 +174,12 @@ func main() {
 	// Block until signal received
 	<-sigCh
 
-	log.Println()
-	log.Println("🛑 Shutdown signal received, cleaning up...")
+	slog.Info("shutdown signal received, cleaning up")
 
 	// Graceful shutdown
 	if err := worker.Stop(); err != nil {
-		log.Printf("⚠️  Error stopping worker: %v", err)
+		slog.Warn("error stopping worker", "error", err)
 	}
 
-	log.Println("👋 Notification worker stopped")
+	slog.Info("notification worker stopped")
 }

@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"github.com/aslotsu/notification-worker/models"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -45,9 +45,9 @@ func NewNotificationService(region, tableName, pusherAppID, pusherKey, pusherSec
 			Cluster: pusherCluster,
 			Secure:  true,
 		}
-		log.Println("✅ Pusher client initialized for real-time notifications")
+		slog.Info("Pusher client initialized for real-time notifications")
 	} else {
-		log.Println("⚠️ Pusher credentials not provided - real-time notifications disabled")
+		slog.Warn("Pusher credentials not provided; real-time notifications disabled")
 	}
 
 	// Initialize FCM client for push notifications
@@ -55,11 +55,11 @@ func NewNotificationService(region, tableName, pusherAppID, pusherKey, pusherSec
 	if firebaseCredsPath != "" {
 		fcmClient, err = NewFCMClient(firebaseCredsPath)
 		if err != nil {
-			log.Printf("⚠️ Failed to initialize FCM client: %v - push notifications disabled", err)
+			slog.Warn("failed to initialize FCM client; push notifications disabled", "error", err)
 			fcmClient = nil // Continue without FCM
 		}
 	} else {
-		log.Println("⚠️ Firebase credentials not provided - push notifications disabled")
+		slog.Warn("Firebase credentials not provided; push notifications disabled")
 	}
 
 	// Initialize Postgres connection for device tokens
@@ -67,20 +67,20 @@ func NewNotificationService(region, tableName, pusherAppID, pusherKey, pusherSec
 	if postgresDSN != "" {
 		pgPool, err = pgxpool.New(context.Background(), postgresDSN)
 		if err != nil {
-			log.Printf("⚠️ Failed to connect to Postgres: %v - device token lookups disabled", err)
+			slog.Warn("failed to connect to Postgres; device token lookups disabled", "error", err)
 			pgPool = nil // Continue without Postgres
 		} else {
 			// Test connection
 			if err := pgPool.Ping(context.Background()); err != nil {
-				log.Printf("⚠️ Postgres ping failed: %v - device token lookups disabled", err)
+				slog.Warn("Postgres ping failed; device token lookups disabled", "error", err)
 				pgPool.Close()
 				pgPool = nil
 			} else {
-				log.Println("✅ Connected to Postgres for device token lookups")
+				slog.Info("connected to Postgres for device token lookups")
 			}
 		}
 	} else {
-		log.Println("⚠️ Postgres DSN not provided - device token lookups disabled")
+		slog.Warn("Postgres DSN not provided; device token lookups disabled")
 	}
 
 	return &NotificationService{
@@ -129,10 +129,10 @@ func (s *NotificationService) CreateNotification(notif models.Notification) erro
 	})
 
 	if err != nil {
-		log.Printf("Warning: Failed to check for duplicate notification: %v", err)
+		slog.Warn("failed to check for duplicate notification", "error", err, "owner", notif.Owner, "dedupe_key", notif.DedupeKey)
 		// Continue anyway - better to have duplicate than miss notification
 	} else if existing.Count > 0 {
-		log.Printf("Notification already exists for dedupe_key: %s, skipping", notif.DedupeKey)
+		slog.Info("notification already exists; skipping", "owner", notif.Owner, "dedupe_key", notif.DedupeKey)
 		return nil // Not an error, just skip
 	}
 
@@ -146,8 +146,13 @@ func (s *NotificationService) CreateNotification(notif models.Notification) erro
 		return fmt.Errorf("failed to create notification: %v", err)
 	}
 
-	log.Printf("✅ Created notification: owner=%s, action=%d, resource=%s",
-		notif.Owner, notif.Action, notif.ResourceId)
+	slog.Info(
+		"created notification",
+		"owner", notif.Owner,
+		"action", notif.Action,
+		"resource_id", notif.ResourceId,
+		"dedupe_key", notif.DedupeKey,
+	)
 
 	// Trigger Pusher event for real-time notification delivery
 	if s.pusherClient != nil {
@@ -178,9 +183,9 @@ func (s *NotificationService) triggerPusherNotification(notif models.Notificatio
 
 	err := s.pusherClient.Trigger(channelName, "new-notification", eventData)
 	if err != nil {
-		log.Printf("❌ Failed to trigger Pusher notification for user %s: %v", notif.Owner, err)
+		slog.Error("failed to trigger Pusher notification", "error", err, "owner", notif.Owner)
 	} else {
-		log.Printf("📤 Pusher notification sent to channel: %s", channelName)
+		slog.Info("Pusher notification sent", "channel", channelName)
 	}
 
 	// Also trigger push notification via FCM
@@ -200,7 +205,7 @@ func (s *NotificationService) triggerPushNotification(notif models.Notification)
 	// Fetch device tokens from Postgres
 	deviceTokens := s.getDeviceTokens(notif.Owner)
 	if len(deviceTokens) == 0 {
-		log.Printf("ℹ️  No device tokens found for user %s", notif.Owner)
+		slog.Info("no device tokens found", "owner", notif.Owner)
 		return
 	}
 
@@ -214,12 +219,15 @@ func (s *NotificationService) triggerPushNotification(notif models.Notification)
 		body,
 		notif.ResourceId,
 		s.getNotificationType(notif.Action),
+		notif.UserId,
+		notif.UserName,
+		notif.UserPic,
 	)
 
 	if err != nil {
-		log.Printf("❌ Failed to send FCM notification to user %s: %v", notif.Owner, err)
+		slog.Error("failed to send FCM notification", "error", err, "owner", notif.Owner)
 	} else {
-		log.Printf("✅ FCM push notification sent to user %s (%d devices)", notif.Owner, len(deviceTokens))
+		slog.Info("FCM push notification sent", "owner", notif.Owner, "device_count", len(deviceTokens))
 	}
 }
 
@@ -236,7 +244,7 @@ func (s *NotificationService) getDeviceTokens(userID string) []string {
 		userID,
 	)
 	if err != nil {
-		log.Printf("❌ Failed to fetch device tokens for user %s: %v", userID, err)
+		slog.Error("failed to fetch device tokens", "error", err, "user_id", userID)
 		return []string{}
 	}
 	defer rows.Close()
@@ -245,7 +253,7 @@ func (s *NotificationService) getDeviceTokens(userID string) []string {
 	for rows.Next() {
 		var token string
 		if err := rows.Scan(&token); err != nil {
-			log.Printf("⚠️  Error scanning device token: %v", err)
+			slog.Warn("error scanning device token", "error", err)
 			continue
 		}
 		tokens = append(tokens, token)
