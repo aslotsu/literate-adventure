@@ -2,7 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"time"
 
 	notifications "github.com/aslotsu/exobook-go-common/notifications"
@@ -26,7 +26,7 @@ func NewNotificationWorker(nc *nats.Conn, notifService *NotificationService) *No
 
 // Start begins listening for notification events
 func (w *NotificationWorker) Start() error {
-	log.Println("👂 Starting notification worker...")
+	slog.Info("starting notification worker")
 
 	// Subscribe to all notification events using wildcard
 	sub, err := w.nats.Subscribe("notifications.>", w.handleEvent)
@@ -35,14 +35,14 @@ func (w *NotificationWorker) Start() error {
 	}
 
 	w.subscription = sub
-	log.Println("✅ Subscribed to notifications.> (all notification events)")
+	slog.Info("subscribed to notification events", "subject", "notifications.>")
 
 	return nil
 }
 
 // Stop gracefully stops the worker
 func (w *NotificationWorker) Stop() error {
-	log.Println("🛑 Stopping notification worker...")
+	slog.Info("stopping notification worker")
 
 	if w.subscription != nil {
 		if err := w.subscription.Unsubscribe(); err != nil {
@@ -57,33 +57,40 @@ func (w *NotificationWorker) Stop() error {
 func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 	startTime := time.Now()
 
-	log.Printf("📨 Received event on subject: %s", msg.Subject)
+	slog.Info("received notification event", "subject", msg.Subject)
 
 	// Canonical events carry a non-zero schema_version. Try that shape first; fall back to
 	// the legacy NotificationEvent shape during migration.
 	var canon notifications.Event
 	if err := json.Unmarshal(msg.Data, &canon); err == nil && canon.IsCanonical() {
-		w.handleCanonicalEvent(startTime, canon)
+		// exobook-go-common's Payload has no group_name field, so it is dropped by the
+		// decode above. Pull it off the raw message rather than bumping that pinned module.
+		var extra struct {
+			Payload struct {
+				GroupName string `json:"group_name"`
+			} `json:"payload"`
+		}
+		_ = json.Unmarshal(msg.Data, &extra)
+		w.handleCanonicalEvent(startTime, canon, extra.Payload.GroupName)
 		return
 	}
 
 	// Parse event (legacy)
 	var event models.NotificationEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
-		log.Printf("❌ Failed to unmarshal event: %v", err)
-		log.Printf("   Raw data: %s", string(msg.Data))
+		slog.Error("failed to unmarshal notification event", "error", err, "raw_data", string(msg.Data))
 		return
 	}
 
 	// Validate event
 	if err := w.validateEvent(&event); err != nil {
-		log.Printf("❌ Invalid event: %v", err)
+		slog.Error("invalid notification event", "error", err)
 		return
 	}
 
 	// Skip if user is triggering action on their own content
 	if event.Owner == event.TriggerUser {
-		log.Printf("⏭️  Skipping self-notification: owner=%s, trigger=%s", event.Owner, event.TriggerUser)
+		slog.Info("skipping self-notification", "owner", event.Owner, "trigger_user", event.TriggerUser)
 		return
 	}
 
@@ -103,7 +110,7 @@ func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 
 	// Create notification in DynamoDB
 	if err := w.notificationService.CreateNotification(notification); err != nil {
-		log.Printf("❌ Failed to create notification: %v", err)
+		slog.Error("failed to create notification", "error", err)
 
 		// TODO: Implement retry logic or dead letter queue
 		// For now, just log the error
@@ -111,20 +118,25 @@ func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 	}
 
 	duration := time.Since(startTime)
-	log.Printf("✅ Processed notification in %v (owner=%s, action=%d, resource=%s)",
-		duration, event.Owner, event.Action, event.ResourceID)
+	slog.Info(
+		"processed notification",
+		"duration", duration,
+		"owner", event.Owner,
+		"action", event.Action,
+		"resource_id", event.ResourceID,
+	)
 }
 
 // handleCanonicalEvent materializes a canonical notification event into a stored record.
 // Canonical fields are persisted as-is; legacy mirror fields (action/resource_*) are filled
 // so existing reads and realtime fanout keep working during migration.
-func (w *NotificationWorker) handleCanonicalEvent(startTime time.Time, e notifications.Event) {
+func (w *NotificationWorker) handleCanonicalEvent(startTime time.Time, e notifications.Event, groupName string) {
 	if e.OwnerID == "" || e.ActorID == "" {
-		log.Printf("❌ Invalid canonical event: owner_id and actor_id are required")
+		slog.Error("invalid canonical notification event", "reason", "owner_id and actor_id are required")
 		return
 	}
 	if e.OwnerID == e.ActorID {
-		log.Printf("⏭️  Skipping self-notification: owner=%s, actor=%s", e.OwnerID, e.ActorID)
+		slog.Info("skipping self-notification", "owner_id", e.OwnerID, "actor_id", e.ActorID)
 		return
 	}
 
@@ -154,17 +166,23 @@ func (w *NotificationWorker) handleCanonicalEvent(startTime time.Time, e notific
 		Excerpt:      e.Payload.Excerpt,
 		Action:       legacyActionForType(e.Type),
 		ResourceType: legacyResourceTypeForKind(e.TargetKind),
+		GroupName:    groupName,
 		ResourceId:   e.TargetID,
 		CreatedAt:    createdAt,
 	}
 
 	if err := w.notificationService.CreateNotification(notification); err != nil {
-		log.Printf("❌ Failed to create notification: %v", err)
+		slog.Error("failed to create notification", "error", err)
 		return
 	}
 
-	log.Printf("✅ Processed canonical notification in %v (owner=%s, type=%s, dedupe=%s)",
-		time.Since(startTime), e.OwnerID, e.Type, e.DedupeKey)
+	slog.Info(
+		"processed canonical notification",
+		"duration", time.Since(startTime),
+		"owner_id", e.OwnerID,
+		"type", e.Type,
+		"dedupe_key", e.DedupeKey,
+	)
 }
 
 // legacyActionForType maps a canonical event type to the legacy integer action code.
@@ -178,6 +196,8 @@ func legacyActionForType(t string) int {
 		return models.ActionReplyPost
 	case notifications.SubjectReplyComment:
 		return models.ActionReplyComment
+	case models.SubjectGroupMemberJoined:
+		return models.ActionGroupJoin
 	default:
 		return 0
 	}
@@ -187,6 +207,9 @@ func legacyActionForType(t string) int {
 func legacyResourceTypeForKind(kind string) string {
 	if kind == notifications.KindComment {
 		return models.ResourceTypeComment
+	}
+	if kind == models.KindGroup {
+		return models.ResourceTypeGroup
 	}
 	return models.ResourceTypePost
 }

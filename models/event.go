@@ -23,6 +23,7 @@ const (
 	ActionReplyComment = 4
 	ActionMention      = 5
 	ActionFollow       = 6
+	ActionGroupJoin    = 7
 )
 
 // Resource types
@@ -30,4 +31,16 @@ const (
 	ResourceTypePost    = "POST"
 	ResourceTypeComment = "COMMENT"
 	ResourceTypeUser    = "USER"
+	ResourceTypeGroup   = "GROUP"
+)
+
+// Canonical subject and target kind for group membership events.
+//
+// These live here rather than in exobook-go-common because that module is consumed as a
+// pinned version (v0.1.0) with no replace directive, so adding them upstream would need a
+// tagged release plus a go.mod bump in every consumer before this worker could see them.
+// exo-be publishes the same literals from its own controllers/group_notifications.go.
+const (
+	SubjectGroupMemberJoined = "notifications.group.member_joined"
+	KindGroup                = "group"
 )

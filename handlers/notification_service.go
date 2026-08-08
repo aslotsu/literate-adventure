@@ -166,7 +166,12 @@ func (s *NotificationService) CreateNotification(notif models.Notification) erro
 func (s *NotificationService) triggerPusherNotification(notif models.Notification) {
 	channelName := fmt.Sprintf("user-%s-notifications", notif.Owner)
 
-	// Create event data matching frontend expectations
+	// Create event data matching frontend expectations.
+	//
+	// The canonical fields below are what the client keys off to tell notification kinds
+	// apart. Sending only the legacy mirrors meant a group join arrived as action 0 with
+	// resource_type POST, so the client showed the generic "interacted with your content"
+	// copy and linked to /post/<groupId>.
 	eventData := map[string]interface{}{
 		"id":            notif.Id,
 		"action":        notif.Action,
@@ -179,6 +184,22 @@ func (s *NotificationService) triggerPusherNotification(notif models.Notificatio
 		"read_status":   notif.ReadStatus,
 		"created_at":    notif.CreatedAt,
 		"action_key":    notif.ActionKey,
+
+		// canonical
+		"type":        notif.Type,
+		"owner_id":    notif.OwnerID,
+		"actor_id":    notif.ActorID,
+		"target_kind": notif.TargetKind,
+		"target_id":   notif.TargetID,
+		"entity_kind": notif.EntityKind,
+		"entity_id":   notif.EntityID,
+		"payload": map[string]interface{}{
+			"actor_name":    notif.UserName,
+			"actor_picture": notif.UserPic,
+			"actor_bio":     notif.UserBio,
+			"excerpt":       notif.Excerpt,
+			"group_name":    notif.GroupName,
+		},
 	}
 
 	err := s.pusherClient.Trigger(channelName, "new-notification", eventData)

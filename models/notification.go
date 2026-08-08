@@ -32,6 +32,10 @@ type Notification struct {
 	EntityKind string `dynamodbav:"entity_kind" json:"entity_kind"` // created entity kind
 	EntityID   string `dynamodbav:"entity_id" json:"entity_id"`     // created entity id
 	DedupeKey  string `dynamodbav:"dedupe_key" json:"dedupe_key"`   // business collapse identity
+
+	// GroupName is denormalised at publish time so the client can render
+	// "X joined <group>" without a lookup. Empty for non-group notifications.
+	GroupName string `dynamodbav:"group_name" json:"group_name"`
 }
 
 // GenerateActionKey creates the legacy dedup key, kept for backward compatibility during
