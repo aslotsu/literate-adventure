@@ -12,3 +12,9 @@ notification-worker
 .vscode/
 .idea/
 *firebase-adminsdk*.json
+
+# Claude Code personal config
+CLAUDE.local.md
+
+# macOS
+.DS_Store

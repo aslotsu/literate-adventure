@@ -4,7 +4,8 @@ package main
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -24,7 +25,7 @@ type TestEvent struct {
 }
 
 func main() {
-	log.Println("📤 Publishing test notification event...")
+	slog.Info("publishing test notification event")
 
 	// Connect to NATS
 	nc, err := nats.Connect(
@@ -32,11 +33,12 @@ func main() {
 		nats.UserCredentials("NGS-Default-exobook.creds"),
 	)
 	if err != nil {
-		log.Fatalf("Failed to connect: %v", err)
+		slog.Error("failed to connect", "error", err)
+		os.Exit(1)
 	}
 	defer nc.Close()
 
-	log.Println("✅ Connected to NATS")
+	slog.Info("connected to NATS")
 
 	// Create test event
 	event := TestEvent{
@@ -55,23 +57,29 @@ func main() {
 	// Marshal to JSON
 	eventData, err := json.Marshal(event)
 	if err != nil {
-		log.Fatalf("Failed to marshal event: %v", err)
+		slog.Error("failed to marshal event", "error", err)
+		os.Exit(1)
 	}
 
 	// Publish event
 	subject := "notifications.post.like"
 	if err := nc.Publish(subject, eventData); err != nil {
-		log.Fatalf("Failed to publish: %v", err)
+		slog.Error("failed to publish", "error", err)
+		os.Exit(1)
 	}
 
-	log.Printf("✅ Published event to %s", subject)
-	log.Printf("   Owner: %s", event.Owner)
-	log.Printf("   Trigger User: %s (%s)", event.Username, event.TriggerUser)
-	log.Printf("   Resource: %s (%s)", event.ResourceType, event.ResourceID)
+	slog.Info(
+		"published test notification event",
+		"subject", subject,
+		"owner", event.Owner,
+		"trigger_user", event.TriggerUser,
+		"username", event.Username,
+		"resource_type", event.ResourceType,
+		"resource_id", event.ResourceID,
+	)
 
 	// Wait for message to be delivered
 	time.Sleep(2 * time.Second)
 
-	log.Println("🎉 Test event published successfully!")
-	log.Println("👀 Check notification-worker logs to see if it was processed")
+	slog.Info("test event published successfully")
 }
