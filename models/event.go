@@ -24,6 +24,7 @@ const (
 	ActionMention      = 5
 	ActionFollow       = 6
 	ActionGroupJoin    = 7
+	ActionMeetingRSVP  = 8
 )
 
 // Resource types
@@ -32,6 +33,7 @@ const (
 	ResourceTypeComment = "COMMENT"
 	ResourceTypeUser    = "USER"
 	ResourceTypeGroup   = "GROUP"
+	ResourceTypeMeeting = "MEETING"
 )
 
 // Canonical subject and target kind for group membership events.
@@ -43,4 +45,11 @@ const (
 const (
 	SubjectGroupMemberJoined = "notifications.group.member_joined"
 	KindGroup                = "group"
+)
+
+// Canonical subject and target kind for meeting RSVP events. Same rationale as the group
+// constants above; exo-be publishes the same literals from controllers/meeting_notifications.go.
+const (
+	SubjectMeetingRSVP = "notifications.meeting.rsvp"
+	KindMeeting        = "meeting"
 )

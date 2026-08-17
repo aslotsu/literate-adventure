@@ -223,6 +223,15 @@ func (s *NotificationService) triggerPushNotification(notif models.Notification)
 		return // No Postgres connection for device tokens
 	}
 
+	// exo-be already pushes for meeting RSVPs, from controllers/community_push.go, and its
+	// body names the meeting ("X is attending your meeting: Title"). The title is not stored
+	// on the notification record, so formatNotificationMessage could only produce weaker copy
+	// — and sending anything here would be the host's second push for one RSVP. Storage and
+	// the Pusher fanout above still happen; only the duplicate push is suppressed.
+	if notif.Type == models.SubjectMeetingRSVP {
+		return
+	}
+
 	// Fetch device tokens from Postgres
 	deviceTokens := s.getDeviceTokens(notif.Owner)
 	if len(deviceTokens) == 0 {

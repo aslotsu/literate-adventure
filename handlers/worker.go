@@ -198,6 +198,8 @@ func legacyActionForType(t string) int {
 		return models.ActionReplyComment
 	case models.SubjectGroupMemberJoined:
 		return models.ActionGroupJoin
+	case models.SubjectMeetingRSVP:
+		return models.ActionMeetingRSVP
 	default:
 		return 0
 	}
@@ -210,6 +212,9 @@ func legacyResourceTypeForKind(kind string) string {
 	}
 	if kind == models.KindGroup {
 		return models.ResourceTypeGroup
+	}
+	if kind == models.KindMeeting {
+		return models.ResourceTypeMeeting
 	}
 	return models.ResourceTypePost
 }
