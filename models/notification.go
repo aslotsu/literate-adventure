@@ -38,10 +38,15 @@ type Notification struct {
 	GroupName string `dynamodbav:"group_name" json:"group_name"`
 }
 
-// GenerateActionKey creates the legacy dedup key, kept for backward compatibility during
-// migration. Format: {userid}#{resource_id}#{action}#{zero-timestamp}.
+// GenerateActionKey builds the DynamoDB sort key. The table's primary key is
+// (userid, action_key) and PutItem replaces on key collision, so this key must be
+// unique per notification — a shared key silently deletes the previous record
+// (e.g. two replies by one actor on the same post). Business dedupe is dedupe_key's
+// job (see EnsureDedupeKey), not this key's. Requires Id and CreatedAt to be set.
+// Format: {userid}#{resource_id}#{action}#{created_at_RFC3339}#{id}.
 func (n *Notification) GenerateActionKey() string {
-	return fmt.Sprintf("%s#%s#%d#%s", n.UserId, n.ResourceId, n.Action, "0001-01-01T00:00:00Z")
+	return fmt.Sprintf("%s#%s#%d#%s#%s",
+		n.UserId, n.ResourceId, n.Action, n.CreatedAt.UTC().Format(time.RFC3339), n.Id)
 }
 
 // EnsureDedupeKey fills DedupeKey for records that arrived without one (legacy events).
