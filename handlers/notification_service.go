@@ -292,50 +292,94 @@ func (s *NotificationService) getDeviceTokens(userID string) []string {
 	return tokens
 }
 
+// pushPresentation is how one action code is presented in a push notification.
+//
+// Copy and the FCM type live in one table because they were previously two switch
+// statements over bare integers whose comments disagreed with models' action constants:
+// action 3 (reply to a post) pushed "started following you" with type "follow", action 2
+// (comment like) pushed "commented on your post", and action 4 (reply to a comment)
+// pushed "mentioned you". Only action 1 was right. Keying off the named constants keeps
+// the two halves from drifting apart again.
+type pushPresentation struct {
+	title string
+	body  func(models.Notification) string
+	// fcmType is the "type" field in the FCM data payload, which mobile clients route on.
+	// These strings are the cross-platform contract: iOS decodes them into its
+	// NotificationType enum (Services/NotificationManager.swift), and the mapping is
+	// documented in ios/linkio/mobile-parity-doc.md. Do not rename one side alone.
+	fcmType string
+}
+
+var pushPresentations = map[int]pushPresentation{
+	models.ActionLikePost: {
+		title:   "👍 New Like",
+		body:    func(n models.Notification) string { return n.UserName + " liked your post" },
+		fcmType: "post_like",
+	},
+	models.ActionLikeComment: {
+		title:   "👍 New Like",
+		body:    func(n models.Notification) string { return n.UserName + " liked your comment" },
+		fcmType: "comment_like",
+	},
+	models.ActionReplyPost: {
+		title:   "💬 New Comment",
+		body:    func(n models.Notification) string { return n.UserName + " replied to your post" },
+		fcmType: "post_comment",
+	},
+	models.ActionReplyComment: {
+		title:   "💬 New Reply",
+		body:    func(n models.Notification) string { return n.UserName + " replied to your comment" },
+		fcmType: "comment_reply",
+	},
+	// models.ActionMention is 5. mobile-parity-doc.md instead lists 5 as a chat message,
+	// but chat notifications never reach this worker (the chats service sends its own), so
+	// the constant in this module governs. Revisit if that doc becomes authoritative.
+	models.ActionMention: {
+		title:   "📢 Mention",
+		body:    func(n models.Notification) string { return n.UserName + " mentioned you" },
+		fcmType: "mention",
+	},
+	models.ActionFollow: {
+		title:   "👤 New Follower",
+		body:    func(n models.Notification) string { return n.UserName + " started following you" },
+		fcmType: "follow",
+	},
+	models.ActionGroupJoin: {
+		title: "👥 New Group Member",
+		body: func(n models.Notification) string {
+			group := n.GroupName
+			if group == "" {
+				group = "your group"
+			}
+			return fmt.Sprintf("%s joined %s", n.UserName, group)
+		},
+		fcmType: "group_join",
+	},
+	// Normally unreachable: triggerPushNotification returns before this for canonical RSVP
+	// records, since exo-be already pushes those. Kept for a legacy record that carries the
+	// action code without the canonical Type that the check above keys on.
+	models.ActionMeetingRSVP: {
+		title:   "📅 Meeting RSVP",
+		body:    func(n models.Notification) string { return n.UserName + " is attending your meeting" },
+		fcmType: "meeting_rsvp",
+	},
+}
+
 // formatNotificationMessage creates user-friendly notification text
 func (s *NotificationService) formatNotificationMessage(notif models.Notification) (string, string) {
-	var title, body string
-
-	switch notif.Action {
-	case 1: // Like
-		title = "👍 New Like"
-		body = fmt.Sprintf("%s liked your post", notif.UserName)
-	case 2: // Comment/Reply
-		title = "💬 New Comment"
-		body = fmt.Sprintf("%s commented on your post", notif.UserName)
-	case 3: // Follow
-		title = "👤 New Follower"
-		body = fmt.Sprintf("%s started following you", notif.UserName)
-	case 4: // Mention
-		title = "📢 Mention"
-		body = fmt.Sprintf("%s mentioned you", notif.UserName)
-	case 5: // Chat message
-		title = "💬 New Message"
-		body = fmt.Sprintf("%s: %s", notif.UserName, notif.Excerpt)
-	default:
-		title = "🔔 New Notification"
-		body = fmt.Sprintf("%s", notif.UserName)
+	presentation, ok := pushPresentations[notif.Action]
+	if !ok {
+		return "🔔 New Notification", notif.UserName
 	}
-
-	return title, body
+	return presentation.title, presentation.body(notif)
 }
 
 // getNotificationType converts action code to notification type string
 func (s *NotificationService) getNotificationType(action int) string {
-	switch action {
-	case 1:
-		return "post_like"
-	case 2:
-		return "post_comment"
-	case 3:
-		return "follow"
-	case 4:
-		return "mention"
-	case 5:
-		return "chat_message"
-	default:
-		return "notification"
+	if presentation, ok := pushPresentations[action]; ok {
+		return presentation.fcmType
 	}
+	return "notification"
 }
 
 // GetNotificationsByOwner retrieves notifications for a user
