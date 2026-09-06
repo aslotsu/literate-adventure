@@ -166,6 +166,8 @@ func main() {
 			"notifications.reply.comment",
 			"notifications.group.member_joined",
 			"notifications.meeting.rsvp",
+			"notifications.friend.request_sent",
+			"notifications.friend.request_accepted",
 		},
 	)
 

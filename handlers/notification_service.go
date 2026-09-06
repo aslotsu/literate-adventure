@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	notifications "github.com/aslotsu/exobook-go-common/notifications"
 	"github.com/aslotsu/notification-worker/models"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -261,6 +262,28 @@ func (s *NotificationService) triggerPushNotification(notif models.Notification)
 	}
 }
 
+// actorPayload fills the human-facing actor fields for an event whose publisher had no
+// profile data to denormalise (the friends service knows only ids). Falls back to an
+// empty payload — clients render "Someone" — when Postgres is unavailable or the user is
+// unknown, so a lookup failure never drops the notification.
+func (s *NotificationService) actorPayload(userID string) notifications.Payload {
+	if s.pgPool == nil || userID == "" {
+		return notifications.Payload{}
+	}
+
+	var payload notifications.Payload
+	err := s.pgPool.QueryRow(context.Background(),
+		`SELECT COALESCE(name, ''), COALESCE(picture, ''), COALESCE(bio, '')
+		 FROM users WHERE id = $1`,
+		userID,
+	).Scan(&payload.ActorName, &payload.ActorPicture, &payload.ActorBio)
+	if err != nil {
+		slog.Warn("failed to look up actor profile", "error", err, "user_id", userID)
+		return notifications.Payload{}
+	}
+	return payload
+}
+
 // getDeviceTokens fetches active device tokens for a user from Postgres
 func (s *NotificationService) getDeviceTokens(userID string) []string {
 	if s.pgPool == nil {
@@ -363,6 +386,26 @@ var pushPresentations = map[int]pushPresentation{
 		body:    func(n models.Notification) string { return n.UserName + " is attending your meeting" },
 		fcmType: "meeting_rsvp",
 	},
+	// The actor's name comes from a Postgres lookup (actorPayload) rather than the
+	// publisher, so unlike the entries above it can legitimately be empty.
+	models.ActionFriendRequest: {
+		title:   "👋 Friend Request",
+		body:    func(n models.Notification) string { return actorName(n) + " sent you a friend request" },
+		fcmType: "friend_request",
+	},
+	models.ActionFriendAccepted: {
+		title:   "🤝 Request Accepted",
+		body:    func(n models.Notification) string { return actorName(n) + " accepted your friend request" },
+		fcmType: "friend_accepted",
+	},
+}
+
+// actorName is the push copy's subject when the record may lack a denormalised name.
+func actorName(n models.Notification) string {
+	if n.UserName == "" {
+		return "Someone"
+	}
+	return n.UserName
 }
 
 // formatNotificationMessage creates user-friendly notification text

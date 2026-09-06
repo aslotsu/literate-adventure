@@ -25,6 +25,9 @@ const (
 	ActionFollow       = 6
 	ActionGroupJoin    = 7
 	ActionMeetingRSVP  = 8
+	// Friend request sent to / accepted by the notification's owner (handlers/friend_events.go).
+	ActionFriendRequest  = 9
+	ActionFriendAccepted = 10
 )
 
 // Resource types
@@ -52,4 +55,14 @@ const (
 const (
 	SubjectMeetingRSVP = "notifications.meeting.rsvp"
 	KindMeeting        = "meeting"
+)
+
+// Friend events. The friends service publishes these with a bare {from_id, to_id} body
+// (backend/friends/repository/friends_repo.go), not the canonical Event shape, so
+// handlers/friend_events.go translates them. A declined, cancelled or removed friendship
+// is published too but deliberately never becomes a notification.
+const (
+	SubjectFriendRequestSent     = "notifications.friend.request_sent"
+	SubjectFriendRequestAccepted = "notifications.friend.request_accepted"
+	KindUser                     = "user"
 )

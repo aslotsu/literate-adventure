@@ -32,6 +32,27 @@ func TestPushPresentationPerAction(t *testing.T) {
 			fcmType: "comment_like",
 		},
 		{
+			name:    "friend request sent",
+			notif:   models.Notification{Action: models.ActionFriendRequest, UserName: "Ada"},
+			title:   "👋 Friend Request",
+			body:    "Ada sent you a friend request",
+			fcmType: "friend_request",
+		},
+		{
+			name:    "friend request accepted",
+			notif:   models.Notification{Action: models.ActionFriendAccepted, UserName: "Ada"},
+			title:   "🤝 Request Accepted",
+			body:    "Ada accepted your friend request",
+			fcmType: "friend_accepted",
+		},
+		{
+			name:    "friend request without a resolved actor name",
+			notif:   models.Notification{Action: models.ActionFriendRequest},
+			title:   "👋 Friend Request",
+			body:    "Someone sent you a friend request",
+			fcmType: "friend_request",
+		},
+		{
 			name:    "reply to a post",
 			notif:   models.Notification{Action: models.ActionReplyPost, UserName: "Ada"},
 			title:   "💬 New Comment",
@@ -132,6 +153,8 @@ func TestEveryActionConstantHasPresentation(t *testing.T) {
 		models.ActionFollow,
 		models.ActionGroupJoin,
 		models.ActionMeetingRSVP,
+		models.ActionFriendRequest,
+		models.ActionFriendAccepted,
 	}
 
 	for _, action := range actions {

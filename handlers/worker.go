@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
 
 	notifications "github.com/aslotsu/exobook-go-common/notifications"
@@ -72,6 +73,12 @@ func (w *NotificationWorker) handleEvent(msg *nats.Msg) {
 		}
 		_ = json.Unmarshal(msg.Data, &extra)
 		w.handleCanonicalEvent(startTime, canon, extra.Payload.GroupName)
+		return
+	}
+
+	// The friends service publishes {from_id, to_id} rather than either shape above.
+	if strings.HasPrefix(msg.Subject, "notifications.friend.") {
+		w.handleFriendEvent(startTime, msg.Subject, msg.Data)
 		return
 	}
 
@@ -200,6 +207,10 @@ func legacyActionForType(t string) int {
 		return models.ActionGroupJoin
 	case models.SubjectMeetingRSVP:
 		return models.ActionMeetingRSVP
+	case models.SubjectFriendRequestSent:
+		return models.ActionFriendRequest
+	case models.SubjectFriendRequestAccepted:
+		return models.ActionFriendAccepted
 	default:
 		return 0
 	}
@@ -215,6 +226,9 @@ func legacyResourceTypeForKind(kind string) string {
 	}
 	if kind == models.KindMeeting {
 		return models.ResourceTypeMeeting
+	}
+	if kind == models.KindUser {
+		return models.ResourceTypeUser
 	}
 	return models.ResourceTypePost
 }
