@@ -66,3 +66,15 @@ const (
 	SubjectFriendRequestAccepted = "notifications.friend.request_accepted"
 	KindUser                     = "user"
 )
+
+// Canonical subject and action code for thread activity: a new comment on a post the
+// recipient has already commented on.
+//
+// Unlike every other subject in this file, nothing publishes this to NATS. The worker
+// synthesises it from a reply.post / reply.comment event (handlers/thread_fanout.go), so
+// exobook-go-common needs no new constant and neither consumer needs a go.mod bump.
+// Push is deliberately suppressed for it — see triggerPushNotification.
+const (
+	SubjectReplyThread = "notifications.reply.thread"
+	ActionReplyThread  = 11
+)

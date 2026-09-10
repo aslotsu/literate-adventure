@@ -224,12 +224,7 @@ func (s *NotificationService) triggerPushNotification(notif models.Notification)
 		return // No Postgres connection for device tokens
 	}
 
-	// exo-be already pushes for meeting RSVPs, from controllers/community_push.go, and its
-	// body names the meeting ("X is attending your meeting: Title"). The title is not stored
-	// on the notification record, so formatNotificationMessage could only produce weaker copy
-	// — and sending anything here would be the host's second push for one RSVP. Storage and
-	// the Pusher fanout above still happen; only the duplicate push is suppressed.
-	if notif.Type == models.SubjectMeetingRSVP {
+	if pushSuppressed(notif) {
 		return
 	}
 
@@ -398,6 +393,28 @@ var pushPresentations = map[int]pushPresentation{
 		body:    func(n models.Notification) string { return actorName(n) + " accepted your friend request" },
 		fcmType: "friend_accepted",
 	},
+}
+
+// pushSuppressed reports whether a stored notification deliberately skips FCM. Storage and
+// the Pusher fanout still happen for these — only the device push is withheld.
+func pushSuppressed(notif models.Notification) bool {
+	switch {
+	// exo-be already pushes for meeting RSVPs, from controllers/community_push.go, and its
+	// body names the meeting ("X is attending your meeting: Title"). The title is not stored
+	// on the notification record, so formatNotificationMessage could only produce weaker
+	// copy — and sending anything here would be the host's second push for one RSVP.
+	case notif.Type == models.SubjectMeetingRSVP:
+		return true
+
+	// Thread activity (a comment on a post the recipient also commented on) is in-app only.
+	// One comment fans out to up to maxThreadParticipants people, and pushing to every one
+	// of them is how a useful feature becomes the reason someone turns notifications off.
+	// Matched on the action code as well as the type, so a record that lost its canonical
+	// Type on the way through still can't push.
+	case notif.Type == models.SubjectReplyThread, notif.Action == models.ActionReplyThread:
+		return true
+	}
+	return false
 }
 
 // actorName is the push copy's subject when the record may lack a denormalised name.

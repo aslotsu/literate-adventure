@@ -142,6 +142,13 @@ func (w *NotificationWorker) handleCanonicalEvent(startTime time.Time, e notific
 		slog.Error("invalid canonical notification event", "reason", "owner_id and actor_id are required")
 		return
 	}
+	// Thread activity fans out independently of the direct notification: someone replying
+	// to their own post still owes the other participants a notification, and the
+	// self-notification skip immediately below would otherwise drop them along with it.
+	if isThreadFanOutEvent(e.Type) {
+		go w.notificationService.FanOutThreadActivity(e, e.OwnerID)
+	}
+
 	if e.OwnerID == e.ActorID {
 		slog.Info("skipping self-notification", "owner_id", e.OwnerID, "actor_id", e.ActorID)
 		return
